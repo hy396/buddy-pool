@@ -3,7 +3,7 @@
   "api_key": "sk-wb2claude-change-me",
   "upstream": {
     "base_url": "http://127.0.0.1:7863",
-    "api_key": "sk-your-workbuddy2api-key",
+    "api_key": "sk-workbuddy2api-change-me",
     "timeout_ms": 600000
   },
   "models": [

@@ -15,6 +15,40 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, parseListen } from '../src/config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BACKEND_DIR = path.join(ROOT, 'backend');
+
+// Fresh-clone convenience: create local config files from templates if missing.
+// Files are gitignored, so this never affects the committed repository.
+function ensureLocalConfig() {
+  let rootCreated = false;
+  const pairs = [
+    [path.join(ROOT, 'config.json'), path.join(ROOT, 'config.example.json')],
+    [path.join(BACKEND_DIR, 'config.json'), path.join(BACKEND_DIR, 'config.example.json')],
+  ];
+  for (const [target, example] of pairs) {
+    if (!fs.existsSync(target) && fs.existsSync(example)) {
+      fs.copyFileSync(example, target);
+      if (target === path.join(ROOT, 'config.json')) rootCreated = true;
+      console.log(`[BuddyPool] 已从 ${path.basename(example)} 创建 ${path.basename(target)}（请按需要修改其中的 api_key）`);
+    }
+  }
+  // Keep the gateway's upstream key in sync with the Go backend key on a fresh clone.
+  try {
+    const rootCfgPath = path.join(ROOT, 'config.json');
+    const beCfgPath = path.join(BACKEND_DIR, 'config.json');
+    if (rootCreated && fs.existsSync(rootCfgPath) && fs.existsSync(beCfgPath)) {
+      const rootCfg = JSON.parse(fs.readFileSync(rootCfgPath, 'utf8'));
+      const beCfg = JSON.parse(fs.readFileSync(beCfgPath, 'utf8'));
+      if (beCfg.api_key && rootCfg.upstream && rootCfg.upstream.api_key !== beCfg.api_key) {
+        rootCfg.upstream.api_key = beCfg.api_key;
+        fs.writeFileSync(rootCfgPath, `${JSON.stringify(rootCfg, null, 2)}\n`, 'utf8');
+      }
+    }
+  } catch {
+    /* leave user-edited configs untouched on parse errors */
+  }
+}
+ensureLocalConfig();
 
 // Keep a portable launcher log even when started with a hidden console.
 const launcherLog = path.join(ROOT, 'data', 'launcher.log');
@@ -28,7 +62,6 @@ process.stderr.write = ((orig) => (chunk, ...args) => {
   try { fs.writeSync(logFd, chunk); } catch { /* ignore */ }
   return orig.call(process.stderr, chunk, ...args);
 })(process.stderr.write);
-const BACKEND_DIR = path.join(ROOT, 'backend');
 const configPath = path.resolve(process.argv[2] || process.env.WB2CLAUDE_CONFIG || path.join(ROOT, 'config.json'));
 const config = loadConfig(configPath);
 const { host, port } = parseListen(config.listen);
