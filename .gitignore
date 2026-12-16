@@ -1,5 +1,6 @@
 node_modules/
 .sdktmp/
+.workbuddy-ai/
 data/
 *.log
 *.tmp
@@ -9,6 +10,9 @@ config.json
 
 # 原生壳编译产物与 WebView2 运行时缓存（缓存体积大，用户运行时自动重建）
 tools/wbclient-shell.exe
+tools/wbclient-shell.exe.old
+tools/wbclient-shell.new.exe
+tools/runtime/
 tools/Microsoft.Web.WebView2.*.dll
 tools/wbclient-shell.exe.WebView2/
 # 注：tools/wv2/ 下的 DLL 需要提交，build-shell.cmd 会复制到 tools/ 根目录

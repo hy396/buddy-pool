@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { loadConfig, parseListen } from '../src/config.mjs';
@@ -29,7 +29,8 @@ function ensureLocalConfig() {
     if (!fs.existsSync(target) && fs.existsSync(example)) {
       fs.copyFileSync(example, target);
       if (target === path.join(ROOT, 'config.json')) rootCreated = true;
-      console.log(`[BuddyPool] 已从 ${path.basename(example)} 创建 ${path.basename(target)}（请按需要修改其中的 api_key）`);
+      const rel = (p) => path.relative(ROOT, p).replace(/\\/g, '/');
+      console.log(`[BuddyPool] 已从 ${rel(example)} 创建 ${rel(target)}（请按需要修改其中的 api_key）`);
     }
   }
   // Keep the gateway's upstream key in sync with the Go backend key on a fresh clone.
@@ -62,6 +63,20 @@ process.stderr.write = ((orig) => (chunk, ...args) => {
   try { fs.writeSync(logFd, chunk); } catch { /* ignore */ }
   return orig.call(process.stderr, chunk, ...args);
 })(process.stderr.write);
+
+// 退出码约定：10 = 失败且已经弹过错误框（launch-hidden.ps1 见到 10 就不再重复弹窗）
+const EXIT_ALREADY_REPORTED = 10;
+
+// Node 版本门槛（package.json 声明 >= 20）。版本不够时直接弹窗说清楚，
+// 而不是让后续新语法/新 API 以莫名其妙的方式失败。
+const nodeMajor = Number(String(process.versions.node).split('.')[0]);
+if (nodeMajor < 20) {
+  const msg = `当前 Node.js 版本为 v${process.versions.node}，需要 v20 或更高版本。\r\n请从 https://nodejs.org/ 安装 LTS 版后重试。\r\n\r\n完整日志：${launcherLog}`;
+  console.error(`[BuddyPool] ${msg}`);
+  showErrorBox('BuddyPool 启动失败', msg);
+  process.exit(EXIT_ALREADY_REPORTED);
+}
+
 const configPath = path.resolve(process.argv[2] || process.env.WB2CLAUDE_CONFIG || path.join(ROOT, 'config.json'));
 const config = loadConfig(configPath);
 const { host, port } = parseListen(config.listen);
@@ -70,17 +85,71 @@ const base = `http://${probeHost}:${port}`;
 const upstreamBase = String(config.upstream?.base_url || 'http://127.0.0.1:7863');
 const upstreamPort = new URL(upstreamBase).port || '7863';
 
-async function httpUp(url) {
+/**
+ * 探测 /healthz 端点，区分「进程没起来」和「进程在监听但号池暂不可服务」：
+ *   up=true,  healthy=true  → HTTP 200，一切正常
+ *   up=true,  healthy=false → HTTP 503，进程已监听，但号池里没有可服务账号
+ *                              （典型场景：backend/auths 目录为空，或账号全部冷却/停用）
+ *   up=false                → 连不上或非预期响应，视为未启动
+ * 注意：不能把 503 当成「没启动」。后端 /healthz 的语义是「能否受理请求」，
+ * 空号池必然返回 503；旧实现只认 200，导致启动器空等 20 秒后静默退出，
+ * 表现就是双击 start.cmd 毫无反应。
+ */
+async function probeHealth(url) {
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(1200) });
-    return r.ok;
+    if (r.ok) return { up: true, healthy: true, status: r.status };
+    if (r.status === 503) return { up: true, healthy: false, status: r.status };
+    return { up: false, healthy: false, status: r.status };
   } catch {
-    return false;
+    return { up: false, healthy: false, status: 0 };
   }
 }
 
-const gatewayUp = () => httpUp(`${base}/healthz`);
-const backendUp = () => httpUp(`http://127.0.0.1:${upstreamPort}/healthz`);
+const gatewayProbe = () => probeHealth(`${base}/healthz`);
+const backendProbe = () => probeHealth(`http://127.0.0.1:${upstreamPort}/healthz`);
+
+let emptyPoolWarned = false;
+function warnEmptyPool() {
+  if (emptyPoolWarned) return;
+  emptyPoolWarned = true;
+  console.log('[BuddyPool] 号池暂无可用账号（backend/auths 为空或账号均不可用），窗口照常打开，请在控制台里登录添加账号。');
+}
+
+/** 读取文件末尾若干行，用于把失败原因直接展示给用户 */
+function tailFile(file, lines = 12) {
+  try {
+    return fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).slice(-lines).join('\r\n');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 弹原生错误框。隐藏启动没有控制台，弹窗是用户唯一能看到失败原因的途径。
+ * 通过环境变量传文本，避免 PowerShell 引号/中文转义问题。
+ */
+function showErrorBox(title, message) {
+  if (process.platform !== 'win32' || process.env.WB2CLAUDE_NO_DIALOG) return;
+  try {
+    const ps = "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($env:BP_MSG, $env:BP_TITLE, 'OK', 'Error') | Out-Null";
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      windowsHide: true,
+      env: { ...process.env, BP_TITLE: title, BP_MSG: message },
+    });
+  } catch {
+    /* 弹窗失败不影响退出码 */
+  }
+}
+
+/** 致命失败：写日志 + 弹窗 + 以约定退出码退出（避免启动器重复弹窗） */
+function fatal(summary, detailFile) {
+  const tail = detailFile ? tailFile(detailFile) : '';
+  console.error(`[BuddyPool] ${summary}`);
+  const msg = `${summary}\r\n\r\n完整日志：${launcherLog}` + (tail ? `\r\n\r\n最近输出：\r\n${tail}` : '');
+  showErrorBox('BuddyPool 启动失败', msg);
+  process.exit(EXIT_ALREADY_REPORTED);
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -96,8 +165,10 @@ function ensureBackend() {
 }
 
 async function startBackend() {
-  if (await backendUp()) {
-    console.log('[BuddyPool] Go 号池后端已在运行，复用');
+  const existing = await backendProbe();
+  if (existing.up) {
+    console.log(`[BuddyPool] Go 号池后端已在运行，复用${existing.healthy ? '' : '（号池暂无可用账号）'}`);
+    if (!existing.healthy) warnEmptyPool();
     return true;
   }
   if (!ensureBackend()) return false;
@@ -124,16 +195,28 @@ async function startBackend() {
     stdio: ['ignore', outFd, errFd],
     env: process.env,
   });
+  backendChild.on('error', (err) => console.error(`[BuddyPool] Go 号池后端进程错误：${err.message}`));
   console.log(`[BuddyPool] Go 号池后端已启动（pid=${backendChild.pid}，日志 ${logPath}）`);
   for (let i = 0; i < 100; i++) {
     await sleep(200);
-    if (await backendUp()) return true;
+    // 子进程提前退出就不用傻等满 20 秒了
+    if (backendChild.exitCode !== null) {
+      console.error(`[BuddyPool] Go 号池后端启动后立即退出（code=${backendChild.exitCode}），详见 ${errPath}`);
+      return false;
+    }
+    const p = await backendProbe();
+    if (p.up) {
+      if (!p.healthy) warnEmptyPool();
+      return true;
+    }
   }
+  console.error('[BuddyPool] Go 号池后端 20 秒内未监听端口');
   return false;
 }
 
 async function startGateway() {
-  if (await gatewayUp()) {
+  const existing = await gatewayProbe();
+  if (existing.up) {
     console.log('[BuddyPool] Node 网关已在运行，复用');
     return true;
   }
@@ -148,38 +231,94 @@ async function startGateway() {
     stdio: ['ignore', logFd, logFd],
     env: process.env,
   });
+  gatewayChild.on('error', (err) => console.error(`[BuddyPool] Node 网关进程错误：${err.message}`));
   console.log(`[BuddyPool] Node 网关已启动（pid=${gatewayChild.pid}，日志 ${logPath}）`);
   for (let i = 0; i < 100; i++) {
     await sleep(200);
-    if (await gatewayUp()) return true;
+    if (gatewayChild.exitCode !== null) {
+      console.error(`[BuddyPool] Node 网关启动后立即退出（code=${gatewayChild.exitCode}），详见 ${logPath}`);
+      return false;
+    }
+    const p = await gatewayProbe();
+    if (p.up) return true;
   }
+  console.error('[BuddyPool] Node 网关 20 秒内未监听端口');
   return false;
 }
 
-function launchShell(url) {
+let shellError = '';
+
+/**
+ * 确保原生壳 tools/wbclient-shell.exe 存在。
+ * 该 exe 被 .gitignore 忽略（「用户运行时自动重建」），所以这里按需调用
+ * tools/build-shell.cmd 编译一次；编译失败不致命，调用方会降级到 PowerShell 壳。
+ */
+function ensureShellExe() {
   const exe = path.join(ROOT, 'tools', 'wbclient-shell.exe');
-  if (!fs.existsSync(exe)) {
-    console.error(`[BuddyPool] 原生壳不存在：${exe}\n请运行 tools/build-shell.cmd 生成。`);
-    return null;
-  }
-  const dlls = ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'];
-  if (!dlls.every((d) => fs.existsSync(path.join(ROOT, 'tools', d)))) {
-    console.error('[BuddyPool] WebView2 运行库缺失（tools/ 下应有 Microsoft.Web.WebView2.*.dll）。');
-    return null;
-  }
+  // 清理上次升级/重编译留下的旧壳文件（若旧进程已退出则能删掉，删不掉就忽略）
+  try { fs.unlinkSync(`${exe}.old`); } catch { /* ignore */ }
+  if (fs.existsSync(exe)) return exe;
+  const buildCmd = path.join(ROOT, 'tools', 'build-shell.cmd');
+  if (!fs.existsSync(buildCmd)) return null;
+  console.log('[BuddyPool] 未找到原生壳，尝试自动编译 tools\\wbclient-shell.exe …');
   try {
-    const child = spawn(exe, ['--url', url], {
+    const r = spawnSync('cmd.exe', ['/d', '/c', 'build-shell.cmd'], {
       cwd: path.join(ROOT, 'tools'),
-      detached: false,
-      stdio: 'ignore',
-      windowsHide: false,
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 120000,
     });
-    console.log(`[BuddyPool] 窗口已启动（pid=${child.pid}）：${url}`);
-    return child;
+    const out = `${r.stdout || ''}${r.stderr || ''}`.trim();
+    if (out) console.log(`[BuddyPool] 编译输出：\n${out}`);
+    if (fs.existsSync(exe)) {
+      console.log('[BuddyPool] 原生壳编译完成');
+      return exe;
+    }
+    console.error(`[BuddyPool] 原生壳自动编译未产出 exe（code=${r.status}）`);
   } catch (err) {
-    console.error(`[BuddyPool] 启动窗口失败：${err.message}`);
-    return null;
+    console.error(`[BuddyPool] 原生壳自动编译异常：${err.message}`);
   }
+  return null;
+}
+
+function launchShell(url) {
+  const exe = ensureShellExe();
+  const dlls = ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'];
+  if (exe && dlls.every((d) => fs.existsSync(path.join(ROOT, 'tools', d)))) {
+    try {
+      const child = spawn(exe, ['--url', url], {
+        cwd: path.join(ROOT, 'tools'),
+        detached: false,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      console.log(`[BuddyPool] 窗口已启动（pid=${child.pid}）：${url}`);
+      return child;
+    } catch (err) {
+      console.error(`[BuddyPool] 启动原生壳失败：${err.message}`);
+    }
+  }
+  // 降级方案：PowerShell + WebView2 实现的同款窗口（scripts/wbclient-shell.ps1）
+  const ps1 = path.join(ROOT, 'scripts', 'wbclient-shell.ps1');
+  if (fs.existsSync(ps1)) {
+    console.log('[BuddyPool] 原生壳不可用，改用 PowerShell 窗口（scripts\\wbclient-shell.ps1）');
+    try {
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1, '-Url', url],
+        { cwd: ROOT, detached: false, stdio: 'ignore', windowsHide: true },
+      );
+      console.log(`[BuddyPool] 窗口已启动（pid=${child.pid}）：${url}`);
+      return child;
+    } catch (err) {
+      shellError = `启动 PowerShell 窗口失败：${err.message}`;
+      console.error(`[BuddyPool] ${shellError}`);
+      return null;
+    }
+  }
+  shellError = `原生壳不存在且无法自动编译：${path.join(ROOT, 'tools', 'wbclient-shell.exe')}\r\n请手动运行 tools\\build-shell.cmd 生成。`;
+  console.error(`[BuddyPool] ${shellError}`);
+  return null;
 }
 
 function killChild(child, name) {
@@ -197,24 +336,44 @@ function shutdown(shell) {
 
 if (!(await startBackend())) {
   killChild(backendChild, 'Go 号池后端');
-  process.exit(1);
+  fatal('Go 号池后端启动失败', path.join(BACKEND_DIR, 'data', 'wb2api-live.err.log'));
 }
 if (!(await startGateway())) {
-  shutdown(null);
-  process.exit(1);
+  killChild(gatewayChild, 'Node 网关');
+  killChild(backendChild, 'Go 号池后端');
+  fatal('Node 网关启动失败', path.join(ROOT, 'data', 'wb2claude-client.log'));
 }
 
 const wbKey = config.upstream?.api_key || '';
 const url = `${base}/wbpanel/${wbKey ? `?key=${encodeURIComponent(wbKey)}` : ''}#accounts`;
 const shell = launchShell(url);
 if (!shell) {
-  shutdown(null);
-  process.exit(1);
+  killChild(gatewayChild, 'Node 网关');
+  killChild(backendChild, 'Go 号池后端');
+  fatal(shellError || '无法打开窗口', null);
 }
 
+const shellStartedAt = Date.now();
 shell.on('exit', (code) => {
-  console.log(`[BuddyPool] 窗口退出（code=${code}），关闭后台服务…`);
-  shutdown(null);
+  const aliveMs = Date.now() - shellStartedAt;
+  // 已有 BuddyPool 窗口在运行：新壳把旧窗口切到前台后立即退出（原生壳退出码 3；
+  // PowerShell 降级壳退出码 0 且本次没有拉起任何服务）。这属于正常交接，不是失败。
+  const handoff = code === 3 || (code === 0 && aliveMs < 3000 && !gatewayChild && !backendChild);
+  if (handoff) {
+    console.log('[BuddyPool] 已有 BuddyPool 窗口在运行，已切到前台');
+    process.exit(0);
+  }
+  console.log(`[BuddyPool] 窗口退出（code=${code}，存活 ${aliveMs}ms），关闭后台服务…`);
+  killChild(gatewayChild, 'Node 网关');
+  killChild(backendChild, 'Go 号池后端');
+  // 窗口几秒内非 0 退出，多半是 WebView2 运行时缺失或参数异常，给个可见提示
+  if (aliveMs < 3000 && code !== 0) {
+    showErrorBox(
+      'BuddyPool 窗口异常退出',
+      `原生窗口启动后立即退出（code=${code}）。\r\n\r\n常见原因：未安装 WebView2 运行时（Microsoft Edge WebView2 Runtime）。\r\n\r\n日志：${launcherLog}`,
+    );
+  }
+  setTimeout(() => process.exit(0), 400);
 });
 
 process.on('SIGINT', () => shutdown(shell));

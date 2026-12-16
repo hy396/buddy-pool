@@ -17,12 +17,9 @@ BuddyPool 与上游作者无隶属或背书关系；请同时遵守上游 README
 > **UI 现为 WorkBuddy2API 原版面板外观**（左侧导航：账号池 / 用量 / 积分构成 / 任务中心 / 模型与档位 / 配置 / 运行日志），
 > 只在最下面多一个 **导入 CC Switch** 页。原本自己画的页面（含旧日志页）已全部撤掉；原版日志页功能更全
 > （请求记录筛选、IP / UA、请求 ID、日志频道、自动滚动），因此保留原版。
-> **不再维护修改版 cc-switch**（之前 `cc-switch/` 里的 fork 已归档、不再启动、不再写入文档主流程）。
-> 客户端供应商由用户自己下载的官方 CC Switch 管理；本工具只做号池侧。
+> **不再维护修改版 cc-switch**（早期的 fork 已移除）。客户端供应商由用户自己下载的官方 CC Switch 管理；本工具只做号池侧。
 
-> **官方 CC Switch 已安装（v4.0.56）**：`ccswitch://` 协议由
-> `%LOCALAPPDATA%\Programs\CC Switch\cc-switch.exe` 接管（已实测在归档目录不存在时仍可打开导入链接）。
-> 因此 `D:\Test\WorkbuddytoCluade\cc-switch` 归档目录可以安全删除。
+> **「导入 CC Switch」功能**需要本机已安装官方 CC Switch（v4.0.10+，`github.com/farion1231/cc-switch/releases`）来接管 `ccswitch://` 协议；不装也不影响启动与号池管理。
 
 ```
 Official CC Switch（Claude Code / Codex）── 本地路由 ──▶ WorkBuddy2API :7863 ──▶ WorkBuddy 号池
@@ -30,37 +27,53 @@ Official CC Switch（Claude Code / Codex）── 本地路由 ──▶ WorkBud
 BuddyPool :8787（号池 / 用量 / 积分构成 / 模型 / 日志 / 设置 / 导入 CC Switch）
 ```
 
-## 0. 开源 / 换机器准备
+## 0. 环境要求与开箱即用
 
-本项目**不含号池数据**：账号凭证与号池状态属于 WorkBuddy2API，在本机
-`C:\Users\<你>\Documents\deepseek-harness\default-workspace\workbuddy2api-panel\` 的
-`auths\`（凭证）和 `data\`（`state.json` 签到/冷却/积分、`usage.json` 用量、`request-logs\`）。
-开源时**不要提交**这些，也不要提交本项目的 `config.json`（含真实 API Key）——只提交
-`config.example.json`（`.gitignore` 已忽略 `config.json`、`data\`、`tools\wbclient-shell.exe` 与 `tools\*.dll`）。
+**结论：clone 下来双击 `start.cmd` 即可用，不需要 `npm install`、不需要安装 Go、不需要手动改配置、不需要手动编译。**
+前提只是下面这张环境清单（Windows 10/11 正常开发机基本都满足）：
 
-别人 clone 后要准备：
+| 依赖 | 要求 | 说明 |
+|---|---|---|
+| 操作系统 | Windows 10 / 11 x64 | 原生桌面壳是 WinForms + WebView2，`start.cmd` 是 cmd 脚本；不支持 macOS / Linux |
+| Node.js | **v20 或更高**（没装也行，见右） | 启动器与网关的唯一运行时。无第三方 npm 依赖（只用 Node 内置模块），**无需 `npm install`**。本机找不到 Node 20+ 时，`start.cmd` 会自动下载官方 LTS 便携版到 `tools\runtime\node\`（约 30MB，国内镜像优先、SHA256 校验；免管理员、不改系统 PATH、删目录即卸载）；下载失败才弹窗提示手动安装 |
+| Go | **不需要** | Go 号池后端已预编译为 `backend/wb2api.exe`（Windows）随仓库提供；只有想改后端源码的人才需要 Go |
+| WebView2 Runtime | Win11 自带；Win10 装了新版 Edge 一般也有 | 原生壳渲染页面用。缺失时窗口会弹「WebView2 初始化失败」，装 Microsoft Edge WebView2 Runtime（Evergreen）即可 |
+| .NET Framework 4.x | Win10 / 11 系统自带 | 首次启动用它自带的 `csc.exe` 自动编译原生壳 `tools\wbclient-shell.exe`（约几秒，之后秒开）。编译失败会自动降级到 PowerShell 壳 `scripts\wbclient-shell.ps1`，不阻塞使用 |
+| PowerShell 5.1 | 系统自带 | 隐藏启动器与错误弹窗使用 |
+| 端口 | `7863`、`8787` 本机空闲 | 7863 = Go 号池后端，8787 = Node 网关 + 控制台 |
+| 官方 CC Switch | v4.0.10+（可选） | 仅「导入 CC Switch」功能需要，不装不影响启动 |
 
-1. 复制 `config.example.json` 为 `config.json`，填入自己的 `api_key` 与 `upstream.api_key`（WorkBuddy2API 的 key）。
-2. 先装好 WorkBuddy2API（监听 `:7863`）——号池本身由它管理，本项目只是它的控制台镜像 + 网关。
-3. 生成原生壳：下载 NuGet 包 `Microsoft.Web.WebView2`，把 `Microsoft.Web.WebView2.Core.dll` 和
-   `Microsoft.Web.WebView2.WinForms.dll` 放到 `tools\wv2\`（或直接放 `tools\`），然后双击
-   `tools\build-shell.cmd` 生成 `tools\wbclient-shell.exe`（需要系统自带 .NET Framework 的 csc.exe）。
-4. 双击 `start.cmd` 即可；`ccswitch://` 导入需要用户自己安装官方 CC Switch v4.0.10+。
+### 首次启动会自动完成的事
+
+1. 本机没有 Node.js 20+ 时，自动下载官方 LTS 便携版到 `tools\runtime\node\`（弹 6 秒提示，约 30MB；`start.cmd` 后续启动会优先使用它）。本机已装 Node 20+ 则直接使用，不会下载。
+2. 没有 `config.json` / `backend\config.json` 时，自动从 `*.example.json` 复制生成（默认 key 仅本机使用，自动对齐，可直接跑）。
+3. 没有 `tools\wbclient-shell.exe` 时，自动调用 `tools\build-shell.cmd` 编译（WebView2 托管 DLL 已在 `tools\wv2\` 里入库）。
+4. 拉起 Go 号池后端（`:7863`）→ Node 网关（`:8787`）→ 打开 BuddyPool 桌面窗口（`http://127.0.0.1:8787/wbpanel/`）。
+
+### 首次使用唯一需要手动做的一步：添加账号
+
+仓库**不含号池账号数据**。账号凭证在 `backend\auths\`，号池状态（签到 / 冷却 / 积分）、用量、请求日志在 `backend\data\`
+（都被 `.gitignore` 忽略，不会提交）。`auths\` 为空时窗口照常打开，只是号池里 0 个账号、`/healthz` 返回 503 属于正常现象；
+在窗口里 **账号池 → 添加账号** 走一次 WorkBuddy 设备授权（OAuth）登录即可，之后即可正常签到、看用量、导入 CC Switch。
+
+> 开源 / 分享时不要提交 `config.json`（含真实 key）、`backend\config.json`、`backend\auths\`、`backend\data\` 与 `data\`。
 
 ## 1. 快速开始
 
-前提：WorkBuddy2API 正在本机 `http://127.0.0.1:7863` 运行（`curl http://127.0.0.1:7863/healthz`）。
+**前提：满足第 0 节的环境清单即可，无需提前启动任何服务**——`start.cmd` 会自动拉起 Go 号池后端（`:7863`）与 Node 网关（`:8787`）；已有实例在跑则直接复用。
 
 ```powershell
-cd D:\Test\WorkbuddytoCluade
+cd <项目目录>
 .\start.cmd               # 唯一入口：后台起服务 + 打开号池控制台（无黑框终端）
 ```
 
+- 首次启动会自动创建配置、自动编译原生壳（几秒），之后每次启动都是秒开。
 - `start.cmd` 启动**原生桌面壳** `tools/wbclient-shell.exe`（WinForms + WebView2），加载 `http://127.0.0.1:8787/wbpanel/?key=上游key`。是真 exe，有标准最小化 / 关闭按钮。
-- **单应用、无黑框终端**：`start.cmd` 用隐藏方式启动后台启动器，桌面上只出现号池控制台一个窗口；服务日志写入 `data/wb2claude-client.log`。生命周期仍绑定：托盘「退出应用」关闭控制台后，启动器自动停掉服务；点 X 只是收进托盘，应用继续运行。
+- **单应用、无黑框终端**：`start.cmd` 用隐藏方式启动后台启动器，桌面上只出现号池控制台一个窗口；服务日志写入 `data/wb2claude-client.log`，启动器日志写入 `data/launcher.log`。生命周期仍绑定：托盘「退出应用」关闭控制台后，启动器自动停掉它拉起的服务；点 X 只是收进托盘，应用继续运行。
 - **点窗口右上角 X（或 Alt+F4）会最小化到系统托盘**，不会退出；双击托盘图标恢复，托盘菜单「退出应用」才真正退出。
-- 重复执行 `start.cmd` 只会把已有窗口切到前台，不会开第二个窗口。
-- `config.json` 的 `api_key` 是控制台自己的入站 key；`upstream.api_key` 是 WorkBuddy2API 的 key（用于号池管理 + 导入链接）。
+- 重复执行 `start.cmd` 不会开第二个窗口：单实例机制会把已有窗口（即使藏在托盘里）切到前台。
+- 启动失败（Node 版本不够、端口被占用、后端被拦截等）会弹原生错误框写明原因与日志末尾，不会静默失败。
+- `config.json` 的 `api_key` 是控制台自己的入站 key；`upstream.api_key` 是 WorkBuddy2API 的 key（用于号池管理 + 导入链接），必须与 `backend\config.json` 的 `api_key` 一致（首次自动创建时已自动对齐）。监听地址与端口可在 `config.json` 的 `listen` 修改。
 
 ## 2. 号池控制台页面
 
@@ -78,7 +91,7 @@ cd D:\Test\WorkbuddytoCluade
 | **运行日志** | 原版日志页：请求记录（筛选/IP/UA/请求 ID）+ 运行日志频道 |
 | **导入 CC Switch** | 本项目新增，见下一节 |
 
-截图在 `%TEMP%\wb2claude-ui-*.png`。
+（`node scripts\ui-check.mjs` 跑完后会把各页签截图存到 `%TEMP%\wb2claude-ui-*.png`。）
 
 ## 3. 导入官方 CC Switch（核心）
 
@@ -117,8 +130,9 @@ WorkBuddy 的深链不需要路由（CC Switch 直接写它的 models.json）；
 ## 5. 最小化到系统托盘
 
 - 最小化逻辑写在原生壳 `tools/wbclient-shell.cs`（编译为 exe）；`POST /panel/api/window/minimize` 仍保留供程序化调用。
-- 原生壳自带系统托盘图标（显示 / 最小化到系统托盘 / 退出应用）和单实例 Mutex；`scripts/client.mjs` 只负责起服务和壳。
-- 非 Windows 或没有 PowerShell 时降级：使用系统标题栏的普通最小化。
+- 原生壳自带系统托盘图标（显示 / 最小化到系统托盘 / 退出应用）和单实例 Mutex；重复启动时会把已有窗口切到前台。`scripts/client.mjs` 只负责起服务和壳。
+- 原生壳不可用时（例如系统缺 csc 无法自动编译）自动降级为 `scripts/wbclient-shell.ps1`（PowerShell + WebView2 实现的同款窗口，同样带托盘与单实例）。
+- 本项目仅支持 Windows；不存在非 Windows 降级路径。
 
 ## 6. 管理 API（除 bootstrap / 静态页外都要 `x-api-key` 或 `Authorization: Bearer`）
 
@@ -140,20 +154,23 @@ WorkBuddy 的深链不需要路由（CC Switch 直接写它的 models.json）；
 
 ## 7. 配置（config.json）
 
+首次启动若没有 `config.json`，会自动从 `config.example.json` 复制生成；`backend\config.json` 同理（模板 `backend\config.example.json`）。
+两份模板的默认 key 互相匹配，本机可直接运行；要改 key 时把 `config.json` 的 `upstream.api_key` 与 `backend\config.json` 的 `api_key` **改成同一个值**。
+
 ```jsonc
 {
   "listen": "127.0.0.1:8787",          // 控制台 + 旧网关地址
   "api_key": "sk-wb2claude-local-…",   // 控制台入站 key
   "upstream": {
     "base_url": "http://127.0.0.1:7863",
-    "api_key": "sk-…"                  // WorkBuddy2API api_key
+    "api_key": "sk-…"                  // WorkBuddy2API api_key（= backend/config.json 的 api_key）
   },
   "models": [ /* 旧 Claude 别名映射；仅旧网关 + 导入默认值使用 */ ],
   "model_prefixes": [ /* 同上 */ ],
   "default_upstream_model": "cn:deepseek-v4.1-flash",
   "default_effort": "high",
-  "max_body_bytes": 33554432,
-  "log_requests": false
+  "max_body_bytes": 67108864,
+  "log_requests": true
 }
 ```
 
@@ -176,19 +193,37 @@ node scripts\smoke.mjs
 
 | 路径 | 说明 |
 |---|---|
-| `start.cmd` | 唯一入口：启动 wb2claude + 原生壳 `tools/wbclient-shell.exe`（带托盘、X 最小化） |
-| `src/admin.mjs` | 控制台静态页 + 管理 API + 白名单代理 WorkBuddy2API |
+| `start.cmd` | 唯一入口：无黑框启动 `scripts/launch-hidden.ps1` → `scripts/client.mjs` |
+| `scripts/client.mjs` | 启动器主体：拉起 / 复用 Go 后端与 Node 网关、自动编译原生壳、管理生命周期、失败弹窗 |
+| `scripts/launch-hidden.ps1` | 隐藏窗口启动 `client.mjs`；3 秒内异常退出时弹窗提示 |
+| `scripts/ensure-node.ps1` | 本机缺 Node 20+ 时自动下载官方 LTS 便携版到 `tools\runtime\node\`（镜像优先 + SHA256 校验） |
+| `tools/wbclient-shell.cs` / `build-shell.cmd` | 原生桌面壳源码与构建脚本（WebView2 + 托盘 + 单实例 + X 最小化）；`wbclient-shell.exe` 被忽略，首次启动自动编译 |
+| `tools/wv2/` | WebView2 托管 DLL（编译原生壳用，已入库） |
+| `backend/` | WorkBuddy2API 上游（Go 源码 + Windows 预编译 `wb2api.exe` + 面板）；运行数据在 `backend/auths`、`backend/data` |
+| `src/panel/wb/` | WorkBuddy2API 原版面板静态镜像（启动器打开的就是它） |
+| `src/panel/` | 旧自绘单页（保留兼容，启动器不再打开） |
+| `src/admin.mjs` | 管理 API + 静态页 + `/wbapi/` 白名单代理 |
 | `src/ccswitch-links.mjs` | `ccswitch://` 深链生成（纯函数，单测） |
-| `tools/wbclient-shell.cs` / `wbclient-shell.exe` / `build-shell.cmd` | 原生桌面壳（WebView2 + 托盘 + X 最小化）；DLL 在 `tools/` |
-| `src/window-control.mjs`、`scripts/wbclient-window.ps1`、`scripts/wbclient-tray.ps1` | 旧方案（Edge `--app` + PS 托盘），已不用 |
-| `src/panel/` | 无构建的单页前端（7 个页签） |
 | `src/server.mjs` / `src/translate.mjs` | 旧 Anthropic 网关（兼容保留） |
-| `cc-switch/` | 旧改造 fork（**归档，不再使用**） |
+| `scripts/wbclient-shell.ps1` | 原生壳不可用时的降级窗口（PowerShell + WebView2） |
+| `scripts/launch-hidden.vbs`、`scripts/wbclient-window.ps1`、`scripts/wbclient-tray.ps1`、`src/window-control.mjs` | 旧方案遗留（`start.cmd` 不再使用） |
 
 ## 10. 常见问题
+
+**启动相关**
+
+- **双击 `start.cmd` 没反应 / 没开窗口**：先看 `data\launcher.log` 最后几行。正常失败会弹错误框说明原因；若没弹框，多半是 `start.cmd` 没找到 Node.js（安装 Node 20+ 后重试）。常见原因：Node 版本低于 20、端口 7863 / 8787 被占用、`backend\wb2api.exe` 被杀毒软件拦截。
+- **电脑没装 Node.js / Node 版本太旧**：不用手动装。`start.cmd` 检测不到 Node 20+ 时会自动下载官方 LTS 便携版到 `tools\runtime\node\`（约 30MB，会先弹一个 6 秒的提示窗）；只有下载失败（比如没网）才会弹窗让你去 nodejs.org 手动安装。想强制重新下载：删掉 `tools\runtime\node\` 目录即可。
+- **日志在哪**：`data\launcher.log`（启动器）、`data\wb2claude-client.log`（Node 网关）、`backend\data\wb2api-live.err.log`（Go 后端）。
+- **首次启动多等几秒**：首次会自动编译原生壳 `tools\wbclient-shell.exe`（需要系统自带 .NET Framework 的 `csc.exe`），编译结果会被缓存，之后秒开。想手动重编译：删掉 `tools\wbclient-shell.exe` 再启动，或运行 `tools\build-shell.cmd`。
+- **窗口弹「WebView2 初始化失败」**：系统缺少 Microsoft Edge WebView2 Runtime，装 Evergreen Runtime 即可。
+- **号池是空的 / `/healthz` 返回 503**：`backend\auths\` 里还没有账号。在窗口「账号池 → 添加账号」走一次设备授权登录即可，不用重启。
+- **再次双击 `start.cmd`**：不会开第二个窗口，而是把已有窗口（包括最小化到托盘的）切到前台。
+- **退出**：托盘菜单「退出应用」会一并停掉 Node 网关与 Go 后端；点窗口 X 只是收进托盘。
+
+**功能相关**
 
 - **点导入没有反应**：确认官方 CC Switch 已安装（注册 `ccswitch://`）；或先「复制链接」到浏览器地址栏。
 - **CC Switch 卡片显示「需要路由」**：到 CC Switch 的 设置 → 路由 → 打开总开关 + 对应 App 的路由。
 - **积分构成转很久**：`/panel/api/packages` 是逐账号实时查上游（并发 3），慢是正常；失败只会显示在对应账号的 error。
 - **用量是空的**：WorkBuddy2API 的用量记录还在累计期，或窗口内没有请求；换「全部历史」看。
-- **关闭号池控制台窗口后就没了**：保持 wb2claude 服务运行；托盘「退出托盘图标」只退出托盘，不关窗口。
