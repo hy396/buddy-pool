@@ -15,6 +15,19 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, parseListen } from '../src/config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Keep a portable launcher log even when started with a hidden console.
+const launcherLog = path.join(ROOT, 'data', 'launcher.log');
+fs.mkdirSync(path.dirname(launcherLog), { recursive: true });
+const logFd = fs.openSync(launcherLog, 'a');
+process.stdout.write = ((orig) => (chunk, ...args) => {
+  try { fs.writeSync(logFd, chunk); } catch { /* ignore */ }
+  return orig.call(process.stdout, chunk, ...args);
+})(process.stdout.write);
+process.stderr.write = ((orig) => (chunk, ...args) => {
+  try { fs.writeSync(logFd, chunk); } catch { /* ignore */ }
+  return orig.call(process.stderr, chunk, ...args);
+})(process.stderr.write);
 const BACKEND_DIR = path.join(ROOT, 'backend');
 const configPath = path.resolve(process.argv[2] || process.env.WB2CLAUDE_CONFIG || path.join(ROOT, 'config.json'));
 const config = loadConfig(configPath);
