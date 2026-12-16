@@ -1,0 +1,39 @@
+{
+  "listen": "127.0.0.1:8787",
+  "api_key": "sk-wb2claude-change-me",
+  "upstream": {
+    "base_url": "http://127.0.0.1:7863",
+    "api_key": "sk-your-workbuddy2api-key",
+    "timeout_ms": 600000
+  },
+  "models": [
+    {
+      "id": "claude-sonnet-4-5",
+      "upstream_model": "cn:deepseek-v4.1-flash",
+      "display_name": "WorkBuddy Sonnet (DeepSeek V4.1 Flash)",
+      "description": "WorkBuddy 号池 · x0.11 credit · 1M 上下文 · 支持工具"
+    },
+    {
+      "id": "claude-opus-4-5",
+      "upstream_model": "cn:deepseek-v4-pro",
+      "display_name": "WorkBuddy Opus (DeepSeek V4 Pro)",
+      "description": "WorkBuddy 号池 · x0.51 credit · 1M 上下文 · 支持工具"
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "upstream_model": "cn:hy4flash-free",
+      "display_name": "WorkBuddy Haiku (Hy4 Flash)",
+      "description": "WorkBuddy 号池 · x0.03 credit · 960K 上下文 · 支持工具"
+    }
+  ],
+  "model_prefixes": [
+    { "prefix": "claude-opus", "upstream_model": "cn:deepseek-v4-pro" },
+    { "prefix": "claude-sonnet", "upstream_model": "cn:deepseek-v4.1-flash" },
+    { "prefix": "claude-haiku", "upstream_model": "cn:hy4flash-free" },
+    { "prefix": "claude", "upstream_model": "cn:deepseek-v4.1-flash" }
+  ],
+  "default_upstream_model": "cn:deepseek-v4.1-flash",
+  "default_effort": "high",
+  "max_body_bytes": 67108864,
+  "log_requests": true
+}

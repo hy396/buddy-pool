@@ -1,0 +1,17 @@
+{
+  "name": "wb2claude",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "WorkBuddy pool console (usage / packages / model catalog) with official CC Switch import links",
+  "scripts": {
+    "start": "node src/cli.mjs --config config.json",
+    "client": "node scripts/client.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "smoke": "node scripts/smoke.mjs",
+    "ui-check": "node scripts/ui-check.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

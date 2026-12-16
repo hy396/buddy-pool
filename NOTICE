@@ -1,0 +1,31 @@
+BuddyPool (this project)
+========================
+
+This project is a thin desktop console / gateway layer built on top of
+WorkBuddy2API Panel. It bundles the upstream Go backend under `backend/`
+(source and a prebuilt Windows binary) and mirrors the upstream Web panel
+under `src/panel/wb/`.
+
+Upstream projects
+-----------------
+
+* WorkBuddy2API Panel (maintained fork, MIT License)
+  https://github.com/linguo2625469/workbuddy2api-panel
+  Copyright (c) 2026 linguo2625469
+
+* workbuddy2api (original project, deleted upstream, MIT License)
+  https://github.com/Sliverkiss/workbuddy2api
+  Copyright (c) 2026 Sliverkiss
+
+The full MIT license text is preserved in `backend/LICENSE`.
+
+What BuddyPool adds
+-------------------
+
+* a native WinForms + WebView2 desktop shell with system-tray behavior
+* a Node gateway that proxies the upstream panel API to the local Go backend
+* official CC Switch `ccswitch://v1/import` deep-link generation
+* a launcher that starts/stops Go backend, Node gateway and desktop shell together
+
+BuddyPool is not affiliated with or endorsed by the upstream authors.
+See the upstream README for its usage terms and disclaimer.

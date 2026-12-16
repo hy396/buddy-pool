@@ -1,0 +1,19 @@
+node_modules/
+.sdktmp/
+data/
+*.log
+*.tmp
+
+# 真实密钥 / 本地配置：只提交 config.example.json
+config.json
+
+# 原生壳编译产物与 WebView2 运行时缓存（缓存体积大，用户运行时自动重建）
+tools/wbclient-shell.exe
+tools/Microsoft.Web.WebView2.*.dll
+tools/wbclient-shell.exe.WebView2/
+# 注：tools/wv2/ 下的 DLL 需要提交，build-shell.cmd 会复制到 tools/ 根目录
+
+# Go backend private runtime data (never commit credentials/state)
+backend/config.json
+backend/auths/
+backend/data/

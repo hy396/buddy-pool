@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WorkBuddy 号池控制台</title>
+    <link rel="stylesheet" href="/panel/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">WB</div>
+          <div>
+            <h1>WorkBuddy 号池</h1>
+            <p>WorkBuddy2API 号池 · 用量 · 积分 · CC Switch 导入</p>
+          </div>
+        </div>
+        <nav id="nav" class="tabs" aria-label="主导航">
+          <button type="button" class="tab is-active" data-tab="pool">号池</button>
+          <button type="button" class="tab" data-tab="usage">用量</button>
+          <button type="button" class="tab" data-tab="packages">积分构成</button>
+          <button type="button" class="tab" data-tab="models">模型</button>
+          <button type="button" class="tab" data-tab="logs">日志</button>
+          <button type="button" class="tab" data-tab="settings">设置</button>
+          <button type="button" class="tab" data-tab="import">导入 CC Switch</button>
+        </nav>
+        <div class="top-actions">
+          <span id="conn" class="conn">连接中…</span>
+          <button type="button" id="refreshBtn" class="btn ghost" title="刷新当前页">↻ 刷新</button>
+        </div>
+      </header>
+      <main id="main" class="main">
+        <div class="empty">加载中…</div>
+      </main>
+      <footer class="foot">
+        <span>WorkBuddy 号池控制台 · 仅监听本机 · v0.3.0</span>
+        <a id="wbPanelLink" href="#" target="_blank" rel="noreferrer">打开 WorkBuddy2API 原面板 ↗</a>
+      </footer>
+    </div>
+
+    <div id="toast" class="toast" aria-live="polite"></div>
+
+    <div id="loginOverlay" class="overlay hidden">
+      <form id="loginForm" class="login-card">
+        <h2>输入号池管理 API Key</h2>
+        <p class="muted">保存在本机浏览器 localStorage，用于调用当前 WorkBuddy 号池控制台的管理接口（config.json 的 api_key）。</p>
+        <input id="loginKey" type="password" autocomplete="off" placeholder="config.json 的 api_key" required />
+        <p id="loginError" class="err"></p>
+        <div class="login-actions">
+          <button type="submit" class="btn primary">进入客户端</button>
+        </div>
+      </form>
+    </div>
+
+    <script type="module" src="/panel/app.js"></script>
+  </body>
+</html>
