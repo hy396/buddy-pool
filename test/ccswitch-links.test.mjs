@@ -11,7 +11,7 @@ function parseLink(link) {
   return url.searchParams;
 }
 
-test('ccswitch deep links: encodes Claude Code model mapping and Chat Completions format', () => {
+test('ccswitch deep links: default mapping includes CN + global free models', () => {
   const config = {
     default_upstream_model: 'cn:deepseek-v4.1-flash',
     models: [
@@ -23,10 +23,10 @@ test('ccswitch deep links: encodes Claude Code model mapping and Chat Completion
   const selection = defaultCcSwitchSelection(config);
   assert.deepEqual(selection, {
     defaultModel: 'cn:deepseek-v4.1-flash',
-    sonnet: 'cn:deepseek-v4.1-flash',
-    opus: 'cn:deepseek-v4-pro',
-    haiku: 'cn:hy4flash-free',
-    fable: 'cn:deepseek-v4-pro',
+    sonnet: 'global:deepseek-v4.1-flash',
+    opus: 'cn:deepseek-v4.1-flash',
+    haiku: 'global:hy4flash-free',
+    fable: 'cn:hy4flash-free',
     codex: 'cn:deepseek-v4.1-flash',
     workbuddy: 'cn:deepseek-v4.1-flash',
   });
@@ -47,10 +47,24 @@ test('ccswitch deep links: encodes Claude Code model mapping and Chat Completion
   assert.equal(claude.get('apiKey'), 'sk-up');
   assert.equal(claude.get('apiFormat'), 'openai_chat');
   assert.equal(claude.get('model'), 'cn:deepseek-v4.1-flash');
-  assert.equal(claude.get('sonnetModel'), 'cn:deepseek-v4.1-flash');
-  assert.equal(claude.get('opusModel'), 'cn:deepseek-v4-pro');
-  assert.equal(claude.get('haikuModel'), 'cn:hy4flash-free');
-  assert.equal(claude.get('fableModel'), 'cn:deepseek-v4-pro');
+  assert.equal(claude.get('sonnetModel'), 'global:deepseek-v4.1-flash');
+  assert.equal(claude.get('opusModel'), 'cn:deepseek-v4.1-flash');
+  assert.equal(claude.get('haikuModel'), 'global:hy4flash-free');
+  assert.equal(claude.get('fableModel'), 'cn:hy4flash-free');
+});
+
+test('ccswitch selection: saved config.ccswitch wins over defaults, request overrides win over saved', () => {
+  const config = { ccswitch: { sonnet: 'cn:custom-sonnet', haiku: 'cn:custom-haiku' } };
+  const selection = defaultCcSwitchSelection(config);
+  assert.equal(selection.sonnet, 'cn:custom-sonnet');
+  assert.equal(selection.haiku, 'cn:custom-haiku');
+  // 未保存的字段回落到内置默认（国服 + 国际服免费模型）
+  assert.equal(selection.opus, 'cn:deepseek-v4.1-flash');
+  assert.equal(selection.defaultModel, 'cn:deepseek-v4.1-flash');
+
+  const overridden = defaultCcSwitchSelection(config, { sonnet: 'cn:override' });
+  assert.equal(overridden.sonnet, 'cn:override');
+  assert.equal(overridden.haiku, 'cn:custom-haiku');
 });
 
 test('ccswitch deep links: Codex uses openai_chat with model catalog and no WorkBuddy link', () => {

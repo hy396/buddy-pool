@@ -99,11 +99,24 @@ cd <项目目录>
 
 | 目标 App | endpoint | apiFormat | 模型 |
 |---|---|---|---|
-| Claude Code | `http://127.0.0.1:7863` | `openai_chat` | `model` + `sonnetModel` / `opusModel` / `haikuModel` / `fableModel`（页面可下拉选，默认沿用旧的 `config.models` 别名映射） |
+| Claude Code | `http://127.0.0.1:7863` | `openai_chat` | `model` + `sonnetModel` / `opusModel` / `haikuModel` / `fableModel`（页面可下拉选；默认映射见下） |
 | Codex | `http://127.0.0.1:7863` | `openai_chat` | `model` 一个默认模型 + `config`(`configFormat=toml`) 写入 `model_reasoning_effort` 思考强度 + `model_catalog_url` 指向同源 `/v1/models`（导入后 Codex `/model` 菜单可列出全部模型） |
 | WorkBuddy | `http://127.0.0.1:7863/v1/chat/completions` | `openai_chat` | 只带一个模型；其余模型到 CC Switch 的 WorkBuddy 页补 |
 
 按钮：「打开 CC Switch 导入」= 真正的 `ccswitch://` 链接；「复制链接」= 备用。官方 CC Switch **v4.0.10+** 收到后弹确认框，确认即可导入。
+
+**默认模型映射（国服 + 国际服各两个免费模型）**：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `defaultModel`（`model`） | `cn:deepseek-v4.1-flash` | 默认主模型 |
+| `sonnet`（`ANTHROPIC_DEFAULT_SONNET_MODEL`） | `global:deepseek-v4.1-flash` | 国际服免费 |
+| `opus`（`ANTHROPIC_DEFAULT_OPUS_MODEL`） | `cn:deepseek-v4.1-flash` | 国服免费 |
+| `haiku`（`ANTHROPIC_DEFAULT_HAIKU_MODEL`） | `global:hy4flash-free` | 国际服免费 |
+| `fable` | `cn:hy4flash-free` | 国服免费 |
+| `codex` | `cn:deepseek-v4.1-flash` | Codex 默认模型 |
+
+**修改会自动保存**：在页面下拉框里改过的模型映射会写入 `config.json` 的 `ccswitch` 字段，重新进入页面或重启应用都不会被重置；点「恢复默认映射」清空保存值、回到上表默认。配置优先级：本次请求参数 > `config.json` 的 `ccswitch` > 内置默认。
 
 **思考强度**：页面顶部「思考强度」下拉（low / medium / high / xhigh / max）只对 Codex 生效——生成链接时把所选值写进 `config.toml` 的 `model_reasoning_effort`。Claude Code 的思考强度由 CC Switch 本地路由层按模型档位处理，不通过这个下拉。
 
@@ -146,7 +159,8 @@ WorkBuddy 的深链不需要路由（CC Switch 直接写它的 models.json）；
 | `GET /panel/api/pool/usage?hours=24` | 透传 `/panel/api/usage`（hours: 0–1440，0=全部） |
 | `GET /panel/api/pool/packages` | 透传 `/panel/api/packages`（积分构成） |
 | `GET /panel/api/pool/model_probes` | 透传 `/panel/api/model_probes` |
-| `GET /panel/api/ccswitch/links` | 生成 3 条官方 `ccswitch://` 导入链接；可用 `defaultModel/sonnet/opus/haiku/codex/workbuddy` 覆盖默认模型 |
+| `GET /panel/api/ccswitch/links` | 生成官方 `ccswitch://` 导入链接（Claude Code / Codex）；可用 `defaultModel/sonnet/opus/haiku/codex/workbuddy` 临时覆盖 |
+| `POST /panel/api/ccswitch/selection` | 保存模型映射到 `config.json` 的 `ccswitch` 字段（`{reset:true}` 清空回默认）；`/wbapi/ccswitch/*` 有同款路由供原版面板页面调用 |
 | `POST /panel/api/window/minimize` | 把当前号池控制台窗口最小化到系统托盘 |
 | `POST /panel/api/pool/accounts/{uid}/{checkin,balance,revive,disable,pause,resume,remove}` | 单号操作 |
 | `POST /panel/api/pool/batch/{checkin_all,balance_all,travel_all,activity_all,keepalive_all}` | 批量操作 |
@@ -165,7 +179,15 @@ WorkBuddy 的深链不需要路由（CC Switch 直接写它的 models.json）；
     "base_url": "http://127.0.0.1:7863",
     "api_key": "sk-…"                  // WorkBuddy2API api_key（= backend/config.json 的 api_key）
   },
-  "models": [ /* 旧 Claude 别名映射；仅旧网关 + 导入默认值使用 */ ],
+  "ccswitch": {                         // 导入 CC Switch 的模型映射（页面修改自动保存；缺省用内置默认）
+    "defaultModel": "cn:deepseek-v4.1-flash",
+    "sonnet": "global:deepseek-v4.1-flash",
+    "opus": "cn:deepseek-v4.1-flash",
+    "haiku": "global:hy4flash-free",
+    "fable": "cn:hy4flash-free",
+    "codex": "cn:deepseek-v4.1-flash"
+  },
+  "models": [ /* 旧 Claude 别名映射；仅旧网关使用 */ ],
   "model_prefixes": [ /* 同上 */ ],
   "default_upstream_model": "cn:deepseek-v4.1-flash",
   "default_effort": "high",

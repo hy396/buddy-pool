@@ -6,6 +6,14 @@
     "api_key": "sk-workbuddy2api-change-me",
     "timeout_ms": 600000
   },
+  "ccswitch": {
+    "defaultModel": "cn:deepseek-v4.1-flash",
+    "sonnet": "global:deepseek-v4.1-flash",
+    "opus": "cn:deepseek-v4.1-flash",
+    "haiku": "global:hy4flash-free",
+    "fable": "cn:hy4flash-free",
+    "codex": "cn:deepseek-v4.1-flash"
+  },
   "models": [
     {
       "id": "claude-sonnet-4-5",

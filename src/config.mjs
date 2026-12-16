@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 
+import { CCSWITCH_FIELDS } from './ccswitch-links.mjs';
+
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 export const DEFAULTS = Object.freeze({
@@ -16,12 +18,23 @@ export const DEFAULTS = Object.freeze({
   default_effort: 'high',
   max_body_bytes: 64 * 1024 * 1024,
   log_requests: true,
+  ccswitch: Object.freeze({}),
 });
 
 export class ConfigError extends Error {}
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** 只保留已知字段的非空字符串；未知字段与空值丢弃（空值表示回到内置默认） */
+function normalizeCcSwitch(raw) {
+  const out = {};
+  if (!isObject(raw)) return out;
+  for (const key of CCSWITCH_FIELDS) {
+    if (typeof raw[key] === 'string' && raw[key].trim()) out[key] = raw[key].trim();
+  }
+  return out;
 }
 
 export function loadConfig(configPath) {
@@ -60,6 +73,7 @@ export function normalizeConfig(raw) {
     default_effort: EFFORTS.has(raw.default_effort) ? raw.default_effort : DEFAULTS.default_effort,
     max_body_bytes: Number(raw.max_body_bytes) > 0 ? Number(raw.max_body_bytes) : DEFAULTS.max_body_bytes,
     log_requests: raw.log_requests !== false,
+    ccswitch: normalizeCcSwitch(raw.ccswitch),
   };
 
   if (!/^https?:\/\//i.test(config.upstream.base_url)) {

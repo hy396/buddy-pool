@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { isAuthorized } from './auth.mjs';
 import { normalizeConfig, parseListen } from './config.mjs';
-import { buildCcSwitchLinks, defaultCcSwitchSelection } from './ccswitch-links.mjs';
+import { buildCcSwitchLinks, CCSWITCH_FIELDS, defaultCcSwitchSelection } from './ccswitch-links.mjs';
 import { hideClientWindow } from './window-control.mjs';
 
 const PANEL_DIR = fileURLToPath(new URL('./panel/', import.meta.url));
@@ -203,6 +203,65 @@ export function createAdminService({ config, configPath, onConfigChanged }) {
     return { restart_required: listenChanged ? ['listen（重启 wb2claude 后生效）'] : [] };
   }
 
+  function parseCcSwitchOverrides(url) {
+    const overrides = {};
+    for (const key of CCSWITCH_FIELDS) {
+      const value = url.searchParams.get(key);
+      if (value) overrides[key] = value;
+    }
+    return overrides;
+  }
+
+  function buildCcSwitchPayload(overrides) {
+    const selection = defaultCcSwitchSelection(config, overrides || {});
+    return buildCcSwitchLinks({
+      baseUrl: config.upstream.base_url,
+      apiKey: config.upstream.api_key,
+      selection,
+    });
+  }
+
+  async function ccSwitchModels() {
+    try {
+      const md = await wbFetch('/panel/api/models', { timeoutMs: 15000 });
+      if (md.ok && Array.isArray(md.data?.models)) return md.data.models;
+    } catch {
+      /* model list is optional enrichment */
+    }
+    return [];
+  }
+
+  /**
+   * 保存「导入 CC Switch」页的模型映射选择到 config.json 的 ccswitch 字段（重启不丢）。
+   * 只覆盖请求里出现的字段；空字符串 = 删除该字段（回落到内置默认）；reset:true = 清空全部保存值。
+   */
+  function saveCcSwitchSelection(patch) {
+    if (!configPath) throw new Error('当前网关不是从配置文件启动的，无法保存');
+    if (!isObject(patch)) throw new Error('请求体必须是 JSON 对象');
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (patch.reset === true) {
+      delete raw.ccswitch;
+    } else {
+      const current = isObject(raw.ccswitch) ? { ...raw.ccswitch } : {};
+      for (const key of CCSWITCH_FIELDS) {
+        if (!(key in patch)) continue;
+        const value = patch[key];
+        if (typeof value !== 'string') throw new Error(`${key} 必须是字符串`);
+        const trimmed = value.trim();
+        if (trimmed.length > 200) throw new Error(`${key} 过长`);
+        if (trimmed) current[key] = trimmed;
+        else delete current[key];
+      }
+      raw.ccswitch = current;
+    }
+    const next = normalizeConfig(raw);
+    next._path = configPath;
+    const tmp = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmp, configPath);
+    onConfigChanged(next);
+  }
+
   function serveStatic(req, res, pathname) {
     if (pathname === '/panel') {
       res.writeHead(302, { location: '/panel/' });
@@ -283,25 +342,24 @@ export function createAdminService({ config, configPath, onConfigChanged }) {
       }
       try {
         // 导入链接是我们自己的功能，上游 7863 没有这个路由。
-        if (pathname === '/wbapi/ccswitch/links') {
-          const overrides = {};
-          for (const key of ['defaultModel', 'sonnet', 'opus', 'haiku', 'fable', 'codex', 'workbuddy']) {
-            const value = url.searchParams.get(key);
-            if (value) overrides[key] = value;
-          }
-          const selection = defaultCcSwitchSelection(config, overrides);
-          const built = buildCcSwitchLinks({
-            baseUrl: config.upstream.base_url,
-            apiKey: config.upstream.api_key,
-            selection,
-          });
-          let models = [];
+        if (pathname === '/wbapi/ccswitch/links' && (method === 'GET' || method === 'HEAD')) {
+          const built = buildCcSwitchPayload(parseCcSwitchOverrides(url));
+          const models = await ccSwitchModels();
+          json(res, 200, { ok: true, ...built, models });
+          return;
+        }
+        // 保存模型映射（页面下拉框改动时调用），返回最新链接与模型目录
+        if (pathname === '/wbapi/ccswitch/selection' && method === 'POST') {
           try {
-            const md = await wbFetch('/panel/api/models', { timeoutMs: 15000 });
-            if (md.ok && Array.isArray(md.data?.models)) models = md.data.models;
-          } catch {
-            /* model list is optional enrichment */
+            const text = await readAll(req, 1024 * 1024);
+            const patch = text.trim() ? JSON.parse(text) : {};
+            saveCcSwitchSelection(patch);
+          } catch (err) {
+            fail(res, 400, err && err.message ? err.message : String(err));
+            return;
           }
+          const built = buildCcSwitchPayload({});
+          const models = await ccSwitchModels();
           json(res, 200, { ok: true, ...built, models });
           return;
         }
@@ -395,18 +453,18 @@ export function createAdminService({ config, configPath, onConfigChanged }) {
         return;
       }
       if (pathname === '/panel/api/ccswitch/links' && method === 'GET') {
-        const overrides = {};
-        for (const key of ['defaultModel', 'sonnet', 'opus', 'haiku', 'fable', 'codex', 'workbuddy']) {
-          const value = url.searchParams.get(key);
-          if (value) overrides[key] = value;
+        json(res, 200, { ok: true, ...buildCcSwitchPayload(parseCcSwitchOverrides(url)) });
+        return;
+      }
+      if (pathname === '/panel/api/ccswitch/selection' && method === 'POST') {
+        try {
+          const patch = await readJson(req);
+          saveCcSwitchSelection(patch);
+        } catch (err) {
+          fail(res, 400, err && err.message ? err.message : String(err));
+          return;
         }
-        const selection = defaultCcSwitchSelection(config, overrides);
-        const built = buildCcSwitchLinks({
-          baseUrl: config.upstream.base_url,
-          apiKey: config.upstream.api_key,
-          selection,
-        });
-        json(res, 200, { ok: true, ...built });
+        json(res, 200, { ok: true, ...buildCcSwitchPayload({}) });
         return;
       }
       if (pathname === '/panel/api/window/minimize' && method === 'POST') {

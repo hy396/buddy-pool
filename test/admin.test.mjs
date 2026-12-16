@@ -167,11 +167,48 @@ test('management client: static files, gateway config hot reload, pool proxy', a
     assert.equal(claude.searchParams.get('apiFormat'), 'openai_chat');
     assert.equal(claude.searchParams.get('endpoint'), mock.url);
     assert.equal(claude.searchParams.get('apiKey'), 'up-key');
-    assert.equal(claude.searchParams.get('sonnetModel'), 'cn:model-a');
+    // 默认映射：国服 + 国际服各两个免费模型
+    assert.equal(claude.searchParams.get('sonnetModel'), 'global:deepseek-v4.1-flash');
+    assert.equal(claude.searchParams.get('haikuModel'), 'global:hy4flash-free');
+    assert.equal(claude.searchParams.get('opusModel'), 'cn:deepseek-v4.1-flash');
+    assert.equal(claude.searchParams.get('fableModel'), 'cn:hy4flash-free');
     assert.equal(body.links.some((l) => l.id === 'workbuddy'), false);
     const filtered = await (await fetch(`${base}/panel/api/ccswitch/links?codex=cn:override`, { headers: auth })).json();
     assert.equal(filtered.selection.codex, 'cn:override');
     assert.match(new URL(filtered.links.find((l) => l.id === 'codex').href).searchParams.get('model'), /cn:override/);
+  });
+
+  await t.test('cc Switch selection is persisted to config.json and survives reload', async () => {
+    const post = (pathname, payload) =>
+      fetch(`${base}${pathname}`, {
+        method: 'POST',
+        headers: { ...auth, 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    // 页面下拉框改动 → 保存到 config.json 的 ccswitch 字段
+    const saved = await (await post('/panel/api/ccswitch/selection', { sonnet: 'cn:custom-sonnet', haiku: 'cn:custom-haiku' })).json();
+    assert.equal(saved.ok, true);
+    assert.equal(saved.selection.sonnet, 'cn:custom-sonnet');
+    assert.equal(saved.selection.haiku, 'cn:custom-haiku');
+    assert.equal(saved.selection.opus, 'cn:deepseek-v4.1-flash'); // 未保存字段仍用内置默认
+    const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    assert.equal(onDisk.ccswitch.sonnet, 'cn:custom-sonnet');
+    // 重启后重新读配置，保存值仍在
+    assert.equal(loadConfig(configPath).ccswitch.haiku, 'cn:custom-haiku');
+    // 再次取链接（模拟重新进入页面）拿到的是保存后的映射
+    const again = await (await fetch(`${base}/panel/api/ccswitch/links`, { headers: auth })).json();
+    assert.equal(again.selection.sonnet, 'cn:custom-sonnet');
+    assert.equal(again.selection.haiku, 'cn:custom-haiku');
+    // /wbapi 路径（原版面板页面实际调用的路径）同样能保存并返回模型目录
+    const wbSaved = await (await post('/wbapi/ccswitch/selection', { codex: 'cn:wb-codex' })).json();
+    assert.equal(wbSaved.ok, true);
+    assert.equal(wbSaved.selection.codex, 'cn:wb-codex');
+    assert.ok(Array.isArray(wbSaved.models));
+    // reset 清空保存值，回到内置默认
+    const reset = await (await post('/panel/api/ccswitch/selection', { reset: true })).json();
+    assert.equal(reset.selection.sonnet, 'global:deepseek-v4.1-flash');
+    assert.equal(reset.selection.codex, 'cn:deepseek-v4.1-flash');
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).ccswitch, undefined);
   });
 
   await t.test('original panel mirror: static files and unwrapped /wbapi proxy', async () => {

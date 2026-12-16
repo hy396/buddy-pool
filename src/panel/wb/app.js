@@ -409,11 +409,13 @@ function renderCcSwitchLinks() {
       '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
       '<a class="btn primary" href="' + ccEsc(l.href) + '">打开 CC Switch 导入</a>' +
       '<button class="btn" data-cc-copy="' + ccEsc(l.id) + '">复制链接</button>' +
+      (isClaude ? '<button class="btn" data-cc-reset="1">恢复默认映射</button>' : '') +
       '<span class="note">endpoint: ' + ccEsc(new URL(l.href).searchParams.get('endpoint')) + '</span>' +
       '</div></div></div>';
   }).join('');
   const note = '<div class="note" style="margin-bottom:8px">需要官方 CC Switch v4.0.10+。Claude Code / Codex 导入后需在 CC Switch「设置 → 路由」开启路由总开关和对应 App 路由。<br>' +
-    'Codex 深链带一个默认模型，并附带 <code>model_catalog_url</code> 指向 WorkBuddy2API 的 <code>/v1/models</code>，导入后 Codex 的 <code>/model</code> 菜单可列出全部模型。思考强度由 WorkBuddy2API 按模型实际支持档位自动调整。</div>';
+    'Codex 深链带一个默认模型，并附带 <code>model_catalog_url</code> 指向 WorkBuddy2API 的 <code>/v1/models</code>，导入后 Codex 的 <code>/model</code> 菜单可列出全部模型。思考强度由 WorkBuddy2API 按模型实际支持档位自动调整。<br>' +
+    '模型映射修改后会自动保存到 <code>config.json</code>（重启不丢）；默认映射包含国服 / 国际服各两个免费模型。</div>';
   host.innerHTML = note + cards;
   host.querySelectorAll('[data-cc-copy]').forEach(b => b.onclick = async () => {
     const l = (d.links || []).find(x => x.id === b.dataset.ccCopy);
@@ -421,14 +423,29 @@ function renderCcSwitchLinks() {
     try { await navigator.clipboard.writeText(l.href); } catch (_) {}
     toast('已复制导入链接');
   });
+  const collectCcFields = () => {
+    const body = {};
+    host.querySelectorAll('[data-cc-field]').forEach(x => { body[x.dataset.ccField] = x.value; });
+    return body;
+  };
   host.querySelectorAll('[data-cc-field]').forEach(s => s.onchange = async () => {
-    const q = new URLSearchParams();
-    host.querySelectorAll('[data-cc-field]').forEach(x => q.set(x.dataset.ccField, x.value));
     try {
-      const d2 = await api('ccswitch/links?' + q.toString());
+      const d2 = await api('ccswitch/selection', { method: 'POST', body: JSON.stringify(collectCcFields()) });
       ccLinksData = d2; renderCcSwitchLinks();
-    } catch (e) { toast('刷新链接失败：' + e.message); }
+      toast('已保存模型映射');
+    } catch (e) {
+      toast('保存模型映射失败：' + e.message);
+      loadCcSwitchLinks();
+    }
   });
+  const resetBtn = host.querySelector('[data-cc-reset]');
+  if (resetBtn) resetBtn.onclick = async () => {
+    try {
+      const d2 = await api('ccswitch/selection', { method: 'POST', body: JSON.stringify({ reset: true }) });
+      ccLinksData = d2; renderCcSwitchLinks();
+      toast('已恢复默认映射');
+    } catch (e) { toast('恢复默认失败：' + e.message); }
+  };
 }
 
 /* ── 账号池 ───────────────────────────────────────────────────────── */

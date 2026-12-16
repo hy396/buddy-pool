@@ -6,6 +6,26 @@
  */
 export const CCSWITCH_PROVIDER_NAME = 'WorkBuddy 号池';
 
+/** 选择项字段（与 config.json 的 ccswitch 字段、页面下拉框、接口参数一致） */
+export const CCSWITCH_FIELDS = Object.freeze(['defaultModel', 'sonnet', 'opus', 'haiku', 'fable', 'codex', 'workbuddy']);
+
+/**
+ * 内置默认映射：国服 + 国际服各两个免费模型。
+ *   sonnet → global:deepseek-v4.1-flash   haiku → global:hy4flash-free
+ *   opus   → cn:deepseek-v4.1-flash       fable → cn:hy4flash-free
+ * 用户在「导入 CC Switch」页改过之后会保存到 config.json 的 ccswitch 字段，
+ * 之后以保存的为准（重启不丢）；页面上的「恢复默认映射」会清掉保存值回到这里。
+ */
+export const CCSWITCH_DEFAULTS = Object.freeze({
+  defaultModel: 'cn:deepseek-v4.1-flash',
+  sonnet: 'global:deepseek-v4.1-flash',
+  opus: 'cn:deepseek-v4.1-flash',
+  haiku: 'global:hy4flash-free',
+  fable: 'cn:hy4flash-free',
+  codex: 'cn:deepseek-v4.1-flash',
+  workbuddy: 'cn:deepseek-v4.1-flash',
+});
+
 const firstString = (...values) => {
   for (const value of values) {
     if (typeof value === 'string' && value.trim()) return value.trim();
@@ -13,39 +33,22 @@ const firstString = (...values) => {
   return '';
 };
 
-function fromAlias(models, prefix) {
-  const hit = (Array.isArray(models) ? models : []).find(
-    (m) => typeof m?.id === 'string' && m.id.toLowerCase().startsWith(prefix),
-  );
-  return hit && typeof hit.upstream_model === 'string' ? hit.upstream_model.trim() : '';
-}
-
 /**
- * 默认 Claude Code 模型映射：优先沿用 wb2claude 旧 config 的别名映射，
- * 没填则落到 default_upstream_model / 首个模型。
+ * CC Switch 导入的模型映射选择。
+ * 优先级：本次请求参数 overrides > config.ccswitch（已保存的选择）> 内置默认 CCSWITCH_DEFAULTS。
  */
 export function defaultCcSwitchSelection(config = {}, overrides = {}) {
-  const models = Array.isArray(config.models) ? config.models : [];
-  const fallback = firstString(
-    overrides.defaultModel,
-    config.default_upstream_model,
-    fromAlias(models, 'claude-sonnet'),
-    models[0]?.upstream_model,
-    overrides.sonnet,
-    overrides.opus,
-    overrides.haiku,
-  );
-  const pick = (value) => firstString(value, fallback);
-  const selection = {
-    defaultModel: pick(overrides.defaultModel),
-    sonnet: pick(overrides.sonnet || fromAlias(models, 'claude-sonnet')),
-    opus: pick(overrides.opus || fromAlias(models, 'claude-opus')),
-    haiku: pick(overrides.haiku || fromAlias(models, 'claude-haiku')),
-    fable: pick(overrides.fable || overrides.opus || fromAlias(models, 'claude-fable') || fromAlias(models, 'claude-opus')),
-    codex: pick(overrides.codex),
-    workbuddy: pick(overrides.workbuddy),
+  const saved = config && typeof config.ccswitch === 'object' && config.ccswitch ? config.ccswitch : {};
+  const pick = (field) => firstString(overrides[field], saved[field], CCSWITCH_DEFAULTS[field]);
+  return {
+    defaultModel: pick('defaultModel'),
+    sonnet: pick('sonnet'),
+    opus: pick('opus'),
+    haiku: pick('haiku'),
+    fable: pick('fable'),
+    codex: pick('codex'),
+    workbuddy: pick('workbuddy'),
   };
-  return selection;
 }
 
 function importUrl(params) {
