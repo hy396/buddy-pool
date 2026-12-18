@@ -354,6 +354,7 @@ if (!shell) {
 }
 
 const shellStartedAt = Date.now();
+
 shell.on('exit', (code) => {
   const aliveMs = Date.now() - shellStartedAt;
   // 已有 BuddyPool 窗口在运行：新壳把旧窗口切到前台后立即退出（原生壳退出码 3；
