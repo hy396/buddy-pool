@@ -69,9 +69,10 @@ cd <项目目录>
 
 - 首次启动会自动创建配置、自动编译原生壳（几秒），之后每次启动都是秒开。
 - `start.cmd` 启动**原生桌面壳** `tools/wbclient-shell.exe`（WinForms + WebView2），加载 `http://127.0.0.1:8787/wbpanel/?key=上游key`。是真 exe，有标准最小化 / 关闭按钮。
-- **单应用、无黑框终端**：`start.cmd` 用隐藏方式启动后台启动器，桌面上只出现号池控制台一个窗口；服务日志写入 `data/wb2claude-client.log`，启动器日志写入 `data/launcher.log`。生命周期仍绑定：托盘「退出应用」关闭控制台后，启动器自动停掉它拉起的服务；点 X 只是收进托盘，应用继续运行。
+- **单应用、无黑框终端**：`start.cmd` 用隐藏方式启动后台启动器，桌面上只出现号池控制台一个窗口；服务日志写入 `data/wb2claude-client.log`，启动器日志写入 `data/launcher.log`。生命周期：托盘「退出应用」关闭控制台后，启动器自动停掉它拉起的服务；点 X 只是收进托盘，应用继续运行。服务以独立进程方式启动（不随启动器退出而消失），启动器意外退出时已打开的面板仍可继续使用。
+- **自动恢复（自愈）**：窗口内置监督定时器，每 5 秒探测 `:8787` 与 `:7863` 的 `/healthz`；连续 2 次探测失败（例如内存不足导致网关/后端被系统结束）会自动调用 `node scripts/client.mjs --repair` 把挂掉的服务重新拉起（失败按 10/20/40/60 秒退避重试），服务恢复后自动刷新页面；WebView2 渲染进程崩溃也会自动重载。无需关闭窗口或重启 `start.cmd`。
 - **点窗口右上角 X（或 Alt+F4）会最小化到系统托盘**，不会退出；双击托盘图标恢复，托盘菜单「退出应用」才真正退出。
-- 重复执行 `start.cmd` 不会开第二个窗口：单实例机制会把已有窗口（即使藏在托盘里）切到前台。
+- 重复执行 `start.cmd` 不会开第二个窗口：单实例机制会把已有窗口（即使藏在托盘里）切到前台；若此时有服务已挂掉，本次启动会顺手补起（独立进程），交接退出时不会误杀刚补起的服务。
 - 启动失败（Node 版本不够、端口被占用、后端被拦截等）会弹原生错误框写明原因与日志末尾，不会静默失败。
 - `config.json` 的 `api_key` 是控制台自己的入站 key；`upstream.api_key` 是 WorkBuddy2API 的 key（用于号池管理 + 导入链接），必须与 `backend\config.json` 的 `api_key` 一致（首次自动创建时已自动对齐）。监听地址与端口可在 `config.json` 的 `listen` 修改。
 
@@ -144,7 +145,8 @@ WorkBuddy 的深链不需要路由（CC Switch 直接写它的 models.json）；
 
 - 最小化逻辑写在原生壳 `tools/wbclient-shell.cs`（编译为 exe）；`POST /panel/api/window/minimize` 仍保留供程序化调用。
 - 原生壳自带系统托盘图标（显示 / 最小化到系统托盘 / 退出应用）和单实例 Mutex；重复启动时会把已有窗口切到前台。`scripts/client.mjs` 只负责起服务和壳。
-- 原生壳不可用时（例如系统缺 csc 无法自动编译）自动降级为 `scripts/wbclient-shell.ps1`（PowerShell + WebView2 实现的同款窗口，同样带托盘与单实例）。
+- 原生壳还内置**服务监督定时器**（每 5 秒探测 `:8787` / `:7863` 的 `/healthz`，连续失败自动执行 `node scripts/client.mjs --repair` 自愈，恢复后自动刷新页面）；`--repair` 拉起的服务与 `--stop` 停止的服务记录在 `data\services.json`（只在 `start.cmd` 拉起服务时生成，退出/停止后自动删除）。
+- 原生壳不可用时（例如系统缺 csc 无法自动编译）自动降级为 `scripts/wbclient-shell.ps1`（PowerShell + WebView2 实现的同款窗口，同样带托盘与单实例；该降级壳不带服务监督）。
 - 本项目仅支持 Windows；不存在非 Windows 降级路径。
 
 ## 6. 管理 API（除 bootstrap / 静态页外都要 `x-api-key` 或 `Authorization: Bearer`）
@@ -216,10 +218,10 @@ node scripts\smoke.mjs
 | 路径 | 说明 |
 |---|---|
 | `start.cmd` | 唯一入口：无黑框启动 `scripts/launch-hidden.ps1` → `scripts/client.mjs` |
-| `scripts/client.mjs` | 启动器主体：拉起 / 复用 Go 后端与 Node 网关、自动编译原生壳、管理生命周期、失败弹窗 |
+| `scripts/client.mjs` | 启动器主体：拉起 / 复用 Go 后端与 Node 网关（独立进程）、自动编译原生壳、管理生命周期、失败弹窗；`--repair` 只补起缺失服务（自愈用）、`--stop` 停掉记录在 `data\services.json` 的服务 |
 | `scripts/launch-hidden.ps1` | 隐藏窗口启动 `client.mjs`；3 秒内异常退出时弹窗提示 |
 | `scripts/ensure-node.ps1` | 本机缺 Node 20+ 时自动下载官方 LTS 便携版到 `tools\runtime\node\`（镜像优先 + SHA256 校验） |
-| `tools/wbclient-shell.cs` / `build-shell.cmd` | 原生桌面壳源码与构建脚本（WebView2 + 托盘 + 单实例 + X 最小化）；`wbclient-shell.exe` 被忽略，首次启动自动编译 |
+| `tools/wbclient-shell.cs` / `build-shell.cmd` | 原生桌面壳源码与构建脚本（WebView2 + 托盘 + 单实例 + X 最小化 + 服务监督自愈）；`wbclient-shell.exe` 被忽略，首次启动自动编译 |
 | `tools/wv2/` | WebView2 托管 DLL（编译原生壳用，已入库） |
 | `backend/` | WorkBuddy2API 上游（Go 源码 + Windows 预编译 `wb2api.exe` + 面板）；运行数据在 `backend/auths`、`backend/data` |
 | `src/panel/wb/` | WorkBuddy2API 原版面板静态镜像（启动器打开的就是它） |
@@ -240,8 +242,9 @@ node scripts\smoke.mjs
 - **首次启动多等几秒**：首次会自动编译原生壳 `tools\wbclient-shell.exe`（需要系统自带 .NET Framework 的 `csc.exe`），编译结果会被缓存，之后秒开。想手动重编译：删掉 `tools\wbclient-shell.exe` 再启动，或运行 `tools\build-shell.cmd`。
 - **窗口弹「WebView2 初始化失败」**：系统缺少 Microsoft Edge WebView2 Runtime，装 Evergreen Runtime 即可。
 - **号池是空的 / `/healthz` 返回 503**：`backend\auths\` 里还没有账号。在窗口「账号池 → 添加账号」走一次设备授权登录即可，不用重启。
-- **再次双击 `start.cmd`**：不会开第二个窗口，而是把已有窗口（包括最小化到托盘的）切到前台。
-- **退出**：托盘菜单「退出应用」会一并停掉 Node 网关与 Go 后端；点窗口 X 只是收进托盘。
+- **网关 / 后端挂掉了（比如内存不足被系统结束）**：窗口内置监督会在约 10 秒内自动拉起挂掉的服务并刷新页面，不需要手动操作；`data\launcher.log` 里会留下「自动修复」日志。若窗口本身也关了，重新双击 `start.cmd` 即可。
+- **再次双击 `start.cmd`**：不会开第二个窗口，而是把已有窗口（包括最小化到托盘的）切到前台；若此时有服务已挂掉，本次启动会顺手把服务补起来（独立进程，交接退出时不会误杀）。
+- **退出**：托盘菜单「退出应用」会一并停掉 Node 网关与 Go 后端（含自动修复拉起过的服务）；点窗口 X 只是收进托盘。
 
 **功能相关**
 

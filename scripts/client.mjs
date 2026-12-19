@@ -5,6 +5,17 @@
  *   2. 确保 Node 网关 src/cli.mjs 在 :8787（未运行则启动）
  *   3. 启动原生壳 tools/wbclient-shell.exe（真窗口，X→托盘，单实例）
  *   4. 壳真正退出（托盘「退出应用」）后，按 壳→网关→Go后端 顺序关闭我们启动的进程。
+ *
+ * 自愈：原生壳内置监督定时器，每 5 秒探测 8787 / 7863 的 /healthz；
+ * 连续失败时调用本脚本的 --repair 模式把挂掉的服务重新拉起，恢复后自动刷新页面。
+ * 服务以 detached 方式启动：启动器/修复进程退出后服务仍然存活（旧窗口还能用）。
+ * 重复启动时若已有窗口在运行，本次补起的服务不会被误杀，直接交接退出。
+ *
+ * 命令行模式：
+ *   （无参数）      正常启动：拉起服务 + 窗口
+ *   --repair        只确保后端与网关在跑（不启动窗口、不弹窗）
+ *   --stop          停止 data/services.json 记录的服务（窗口退出时兜底清理）
+ *   --config <路径> 指定 config.json
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,17 +78,93 @@ process.stderr.write = ((orig) => (chunk, ...args) => {
 // 退出码约定：10 = 失败且已经弹过错误框（launch-hidden.ps1 见到 10 就不再重复弹窗）
 const EXIT_ALREADY_REPORTED = 10;
 
+/** 解析命令行参数：--repair / --stop / --config <路径>，兼容旧的位置参数写法 */
+function parseArgs(argv) {
+  const out = { mode: 'run', configPath: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--repair') out.mode = 'repair';
+    else if (a === '--stop') out.mode = 'stop';
+    else if (a === '--config' && argv[i + 1]) out.configPath = argv[++i];
+    else if (!a.startsWith('--') && !out.configPath) out.configPath = a;
+  }
+  return out;
+}
+const cliArgs = parseArgs(process.argv.slice(2));
+const MODE = cliArgs.mode; // 'run' | 'repair' | 'stop'
+const quietMode = MODE !== 'run';
+
 // Node 版本门槛（package.json 声明 >= 20）。版本不够时直接弹窗说清楚，
 // 而不是让后续新语法/新 API 以莫名其妙的方式失败。
 const nodeMajor = Number(String(process.versions.node).split('.')[0]);
 if (nodeMajor < 20) {
   const msg = `当前 Node.js 版本为 v${process.versions.node}，需要 v20 或更高版本。\r\n请从 https://nodejs.org/ 安装 LTS 版后重试。\r\n\r\n完整日志：${launcherLog}`;
   console.error(`[BuddyPool] ${msg}`);
-  showErrorBox('BuddyPool 启动失败', msg);
-  process.exit(EXIT_ALREADY_REPORTED);
+  if (!quietMode) showErrorBox('BuddyPool 启动失败', msg);
+  process.exit(quietMode ? 1 : EXIT_ALREADY_REPORTED);
 }
 
-const configPath = path.resolve(process.argv[2] || process.env.WB2CLAUDE_CONFIG || path.join(ROOT, 'config.json'));
+// 服务 pid 记录：由拉起服务的进程写入，--stop / 退出清理据此停服。
+// 只记录「我们自己拉起的」服务；复用的外部服务不写入（保持「只关闭我们启动的进程」语义）。
+const servicesFile = path.join(ROOT, 'data', 'services.json');
+function readServices() {
+  try {
+    const v = JSON.parse(fs.readFileSync(servicesFile, 'utf8'));
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+function recordService(kind, pid) {
+  try {
+    const cur = readServices();
+    if (pid) cur[kind] = pid;
+    else delete cur[kind];
+    cur.updatedAt = new Date().toISOString();
+    fs.mkdirSync(path.dirname(servicesFile), { recursive: true });
+    fs.writeFileSync(servicesFile, `${JSON.stringify(cur, null, 2)}\n`, 'utf8');
+  } catch {
+    /* 记录失败不影响主流程 */
+  }
+}
+function clearServicesFile() {
+  try { fs.unlinkSync(servicesFile); } catch { /* ignore */ }
+}
+
+/**
+ * 停掉 data/services.json 里记录的服务。用 tasklist 校验 pid 仍是预期进程，
+ * 避免 pid 被系统复用后误杀无关进程。
+ */
+function stopServices() {
+  const info = readServices();
+  const killIfMatches = (pid, expectImage) => {
+    if (!Number.isInteger(pid) || pid <= 0) return;
+    try {
+      const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5000,
+      });
+      const out = String(r.stdout || '').toLowerCase();
+      if (!out.includes(expectImage.toLowerCase())) return;
+      process.kill(pid);
+      console.log(`[BuddyPool] 已停止 ${expectImage}（pid=${pid}）`);
+    } catch {
+      /* ignore */
+    }
+  };
+  killIfMatches(info.gateway, 'node.exe');
+  killIfMatches(info.backend, 'wb2api.exe');
+  clearServicesFile();
+}
+
+// --stop：不读配置、不弹窗，停完服务立刻退出（窗口托盘退出时兜底清理）
+if (MODE === 'stop') {
+  stopServices();
+  process.exit(0);
+}
+
+const configPath = path.resolve(cliArgs.configPath || process.env.WB2CLAUDE_CONFIG || path.join(ROOT, 'config.json'));
 const config = loadConfig(configPath);
 const { host, port } = parseListen(config.listen);
 const probeHost = host === '0.0.0.0' || host === '::' || host === '::1' ? '127.0.0.1' : host;
@@ -157,6 +244,8 @@ function sleep(ms) {
 
 let gatewayChild = null;
 let backendChild = null;
+// 主动退出（托盘「退出应用」/ SIGINT）时为 true：此时子进程退出属于预期，不再打印「异常退出」日志
+let shuttingDown = false;
 
 function ensureBackend() {
   if (fs.existsSync(path.join(BACKEND_DIR, 'wb2api.exe'))) return true;
@@ -188,14 +277,22 @@ async function startBackend() {
   const errPath = path.join(BACKEND_DIR, 'data', 'wb2api-live.err.log');
   const outFd = fs.openSync(logPath, 'a');
   const errFd = fs.openSync(errPath, 'a');
+  // detached: 服务脱离启动器生命周期——启动器退出（含 --repair 修复进程退出、
+  // 交接退出）后服务仍存活；托盘「退出应用」时由 killChild / --stop 显式停止。
   backendChild = spawn(path.join(BACKEND_DIR, 'wb2api.exe'), ['-config', 'config.json'], {
     cwd: BACKEND_DIR,
-    detached: false,
+    detached: true,
     windowsHide: true,
     stdio: ['ignore', outFd, errFd],
     env: process.env,
   });
   backendChild.on('error', (err) => console.error(`[BuddyPool] Go 号池后端进程错误：${err.message}`));
+  backendChild.on('exit', (code) => {
+    if (shuttingDown) return;
+    console.log(`[BuddyPool] Go 号池后端进程退出（pid=${backendChild.pid}，code=${code}），由窗口监督自动拉起`);
+  });
+  backendChild.unref();
+  recordService('backend', backendChild.pid);
   console.log(`[BuddyPool] Go 号池后端已启动（pid=${backendChild.pid}，日志 ${logPath}）`);
   for (let i = 0; i < 100; i++) {
     await sleep(200);
@@ -226,12 +323,18 @@ async function startGateway() {
   const logFd = fs.openSync(logPath, 'a');
   gatewayChild = spawn(process.execPath, [path.join(ROOT, 'src', 'cli.mjs'), '--config', configPath], {
     cwd: ROOT,
-    detached: false,
+    detached: true,
     windowsHide: true,
     stdio: ['ignore', logFd, logFd],
     env: process.env,
   });
   gatewayChild.on('error', (err) => console.error(`[BuddyPool] Node 网关进程错误：${err.message}`));
+  gatewayChild.on('exit', (code) => {
+    if (shuttingDown) return;
+    console.log(`[BuddyPool] Node 网关进程退出（pid=${gatewayChild.pid}，code=${code}），由窗口监督自动拉起`);
+  });
+  gatewayChild.unref();
+  recordService('gateway', gatewayChild.pid);
   console.log(`[BuddyPool] Node 网关已启动（pid=${gatewayChild.pid}，日志 ${logPath}）`);
   for (let i = 0; i < 100; i++) {
     await sleep(200);
@@ -286,12 +389,26 @@ function launchShell(url) {
   const dlls = ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'];
   if (exe && dlls.every((d) => fs.existsSync(path.join(ROOT, 'tools', d)))) {
     try {
-      const child = spawn(exe, ['--url', url], {
-        cwd: path.join(ROOT, 'tools'),
-        detached: false,
-        stdio: 'ignore',
-        windowsHide: false,
-      });
+      // 把监督所需信息传给原生壳：壳内置定时器探测 gateway/backend 的 /healthz，
+      // 服务挂掉时自动调用 `node client.mjs --repair` 自愈，恢复后自动刷新页面。
+      const child = spawn(
+        exe,
+        [
+          '--url', url,
+          '--node', process.execPath,
+          '--client', path.join(ROOT, 'scripts', 'client.mjs'),
+          '--config', configPath,
+          '--gateway', `${base}/healthz`,
+          '--backend', `http://127.0.0.1:${upstreamPort}/healthz`,
+        ],
+        {
+          cwd: path.join(ROOT, 'tools'),
+          detached: false,
+          stdio: 'ignore',
+          windowsHide: false,
+        },
+      );
+      child.__shellKind = 'native';
       console.log(`[BuddyPool] 窗口已启动（pid=${child.pid}）：${url}`);
       return child;
     } catch (err) {
@@ -308,6 +425,7 @@ function launchShell(url) {
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1, '-Url', url],
         { cwd: ROOT, detached: false, stdio: 'ignore', windowsHide: true },
       );
+      child.__shellKind = 'powershell';
       console.log(`[BuddyPool] 窗口已启动（pid=${child.pid}）：${url}`);
       return child;
     } catch (err) {
@@ -328,12 +446,33 @@ function killChild(child, name) {
 }
 
 function shutdown(shell) {
+  shuttingDown = true;
   killChild(shell, '窗口');
   killChild(gatewayChild, 'Node 网关');
   killChild(backendChild, 'Go 号池后端');
+  // 兜底：把 --repair 补起的服务（不在本进程的子进程句柄里）也停掉，并清空记录文件
+  stopServices();
   setTimeout(() => process.exit(0), 400);
 }
 
+// --repair：只确保后端与网关在跑（窗口监督在服务挂掉时调用），不启动窗口、不弹窗
+if (MODE === 'repair') {
+  console.log(`[BuddyPool] 自动修复：检查服务（${new Date().toLocaleString('zh-CN', { hour12: false })}）`);
+  const okBackend = await startBackend();
+  const okGateway = okBackend ? await startGateway() : false;
+  if (!okBackend) {
+    killChild(backendChild, 'Go 号池后端');
+    console.error('[BuddyPool] 自动修复失败：Go 号池后端未能启动');
+  } else if (!okGateway) {
+    killChild(gatewayChild, 'Node 网关');
+    console.error('[BuddyPool] 自动修复失败：Node 网关未能启动');
+  } else {
+    console.log('[BuddyPool] 自动修复完成：服务已就绪');
+  }
+  process.exit(okBackend && okGateway ? 0 : 1);
+}
+
+// run 模式：正常启动服务 + 窗口
 if (!(await startBackend())) {
   killChild(backendChild, 'Go 号池后端');
   fatal('Go 号池后端启动失败', path.join(BACKEND_DIR, 'data', 'wb2api-live.err.log'));
@@ -358,15 +497,18 @@ const shellStartedAt = Date.now();
 shell.on('exit', (code) => {
   const aliveMs = Date.now() - shellStartedAt;
   // 已有 BuddyPool 窗口在运行：新壳把旧窗口切到前台后立即退出（原生壳退出码 3；
-  // PowerShell 降级壳退出码 0 且本次没有拉起任何服务）。这属于正常交接，不是失败。
-  const handoff = code === 3 || (code === 0 && aliveMs < 3000 && !gatewayChild && !backendChild);
+  // PowerShell 降级壳是 0 且几秒内退出）。这属于正常交接：本次补起的服务是 detached 的，
+  // 会继续给旧窗口用，不能杀；旧窗口的监督会在服务再出问题时自动修复。
+  const handoff = code === 3 || (shell.__shellKind === 'powershell' && code === 0 && aliveMs < 3000);
   if (handoff) {
-    console.log('[BuddyPool] 已有 BuddyPool 窗口在运行，已切到前台');
+    console.log('[BuddyPool] 已有 BuddyPool 窗口在运行，已切到前台（本次补起的服务保持运行）');
     process.exit(0);
   }
   console.log(`[BuddyPool] 窗口退出（code=${code}，存活 ${aliveMs}ms），关闭后台服务…`);
+  shuttingDown = true;
   killChild(gatewayChild, 'Node 网关');
   killChild(backendChild, 'Go 号池后端');
+  stopServices();
   // 窗口几秒内非 0 退出，多半是 WebView2 运行时缺失或参数异常，给个可见提示
   if (aliveMs < 3000 && code !== 0) {
     showErrorBox(
